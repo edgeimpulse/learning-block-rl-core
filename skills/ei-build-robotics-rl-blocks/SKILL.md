@@ -292,7 +292,11 @@ option, `studio.toml`, the generated `parameters.json`, the code editor):
   `scene` next to it. One generic environment (`SO101Env(task)`) trains any of them, and `tasks.available()`
   lists them. A new task is one class (and a scene, or an existing one). The browser plays the task's own class:
   its observation, its end and its metrics. The training-only methods are bundled with it, but the browser never
-  calls them. They must still import only what Pyodide has.
+  calls them. They must still import only what Pyodide has. With no registry, `studio.load(code_file)` takes the
+  one task class the code editor's code defines with a new `id`, and ships it in the bundle as its own module.
+  Pass `python_files` the task's base classes from the block too (a subclass of `PushCube` needs
+  `tasks/push_cube.py`). `SubprocVecEnv` gets the class itself (by value, with cloudpickle), so in a spawned
+  worker it has no file: find its scene without `inspect.getfile`, falling back to the block's scenes.
 
 ## Training
 
