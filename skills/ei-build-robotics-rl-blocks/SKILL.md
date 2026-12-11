@@ -351,8 +351,9 @@ classes on `ei_rl.sim`, the simulation contract, in two files:
 
 Training steps them with `ei_rl.sim.native.Host` on mujoco; the extension steps the same files with the same
 loop in Pyodide, on MuJoCo WASM. So they import only the standard library, numpy, `ei_rl.sim` and each other
-(or the block's other modules that obey the same rule): no mujoco, gymnasium or torch. Keep them in modules of
-their own, not in a package `__init__.py`, which the bundle leaves empty. `ei_rl.sim`'s docstring is the
+(or the block's other modules that obey the same rule): no mujoco, gymnasium or torch, except in a `try` that
+catches ImportError (`try: import torch` / `except ImportError: torch = None`: training-only code, which the
+bundle check skips and the browser runs without). Keep them in modules of their own, not in a package `__init__.py`, which the bundle leaves empty. `ei_rl.sim`'s docstring is the
 specification; `tests/toy_sim/` in this repo is the smallest complete example (a cart on a rail).
 
 **The Sim** they see: `sim.model` and `sim.data`, every numeric array and size of `mjModel` and `mjData` as

@@ -321,13 +321,36 @@ def _external_ok(base, names):
     return base == "ei_rl" and set(names) == {"sim"}
 
 
+def _catches_import_error(handler):
+    """Whether an `except` clause catches ImportError (Pyodide raises ModuleNotFoundError, a subclass)."""
+    if handler.type is None:
+        return True
+    types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    return any(isinstance(t, ast.Name) and t.id in ("ImportError", "ModuleNotFoundError", "Exception",
+                                                     "BaseException") for t in types)
+
+
+def _optional_imports(tree):
+    """The import nodes in the body of a `try` that catches ImportError: the module runs without them."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try) and any(_catches_import_error(h) for h in node.handlers):
+            found.update(id(n) for stmt in node.body for n in ast.walk(stmt)
+                         if isinstance(n, (ast.Import, ast.ImportFrom)))
+    return found
+
+
 def check_imports(path, module):
     """The imports of the module `module` (its file: path): [(line, imported module, [names from it])],
-    relative imports resolved. `import a.b` gives ('a.b', [])."""
+    relative imports resolved. `import a.b` gives ('a.b', []). An import in a `try` whose `except` catches
+    ImportError is left out: the module runs without it (in the browser, a training-only dependency)."""
     tree = ast.parse(Path(path).read_text(), str(path))
     package = module if Path(path).name == "__init__.py" else module.rpartition(".")[0]
+    optional = _optional_imports(tree)
     out = []
     for node in ast.walk(tree):
+        if id(node) in optional:
+            continue
         if isinstance(node, ast.Import):
             out += [(node.lineno, a.name, []) for a in node.names]
         elif isinstance(node, ast.ImportFrom):

@@ -144,6 +144,14 @@ class BundleTest(unittest.TestCase):
         for name in ("mujoco", "ei_rl.sim.native", "toy_sim.XML"):
             self.assertIn(name, msg)
 
+    def test_python_files_optional(self):
+        # imports in a `try` that catches ImportError: training-only, left out of the check
+        from toy_sim.optional import Optional
+
+        files = bundle.python_files(Optional)
+        self.assertIn("toy_sim/optional.py", files)
+        self.assertNotIn("ei_rl/sim/native.py", files)
+
     def test_browser_stdlib(self):
         # the standard library as Pyodide has it: not what it leaves out, nor what Python 3.13 removed
         for ok in ("json", "collections.abc", "math"):
