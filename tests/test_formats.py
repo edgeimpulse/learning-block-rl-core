@@ -164,5 +164,18 @@ class RslRlVizTest(unittest.TestCase):
         self.assertEqual(str(model_pt), "/run/model_0.pt")
 
 
+class PolicyTest(unittest.TestCase):
+    def test_write_policy(self):
+        from ei_rl.bundle import write_policy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "model.onnx").write_bytes(b"onnx")
+            (tmp / "deploy_config.json").write_text("{}")
+            path = write_policy(tmp / "custom_data", tmp / "model.onnx", tmp / "deploy_config.json")
+            self.assertEqual(path, tmp / "custom_data" / "policy" / "model.onnx")
+            self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ["deploy_config.json", "model.onnx"])
+
+
 if __name__ == "__main__":
     unittest.main()

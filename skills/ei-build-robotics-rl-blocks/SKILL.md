@@ -723,7 +723,8 @@ task, and `python_files` refuses an import the browser lacks.
 
 **Live checkpoints.** In `ei_train.py`, before training: `clear_policies(custom_data)`, write the bundle, then
 `print_live_header(sim_dir)`. RLViz calls the checkpoint function with the snapshots, at least every 15 minutes,
-and at the end; after training, `write_policy(custom_data, onnx_path)`.
+and at the end; after training, `write_policy(custom_data, onnx_path, *files)`: `policy/model.onnx`, and the
+files the robot's runtime needs with it, such as `out / "deploy_config.json"` (write it before).
 
 ```python
 from ei_rl.bundle import clear_policies, print_live_header, save_checkpoint, write_policy
