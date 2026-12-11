@@ -1,6 +1,6 @@
 ---
 name: ei-build-robotics-rl-blocks
-description: Build an Edge Impulse custom learning block that trains a robot policy with reinforcement learning in simulation (MuJoCo, Gymnasium, Stable-Baselines3 or another trainer), using the shared ei_rl package. Covers the block layout, the Studio contract for a block without training data, the environment contract, training on a wall-clock budget, the ONNX export of the actor, the training telemetry for the RL training monitor extension (rl-viz, the task descriptor, snapshots), the simulation bundle and live checkpoints for the RL policy simulator extension (ei-rl-sim), the sim-to-sim evaluation, the policy/ folder (checkpoint, configs, DEPLOY.md) and its download from Studio's Deployment tab (deploy-block-rl-policy), the Dockerfile, pinning, asset licenses, local tests and pushing. Use when asked to create, port, extend or debug an RL block for a new robot, task or trainer, or to add the monitor or simulator outputs to an existing one.
+description: Build an Edge Impulse custom learning block that trains a robot policy with reinforcement learning in simulation (MuJoCo, Gymnasium, Stable-Baselines3 or another trainer), using the shared ei_rl package. Covers the vocabulary (task ID, environment, sim Task, Robot, bundle) and what runs in training versus the browser, the block layout, adding a task in the repo or in Studio's code editor, the Studio contract for a block without training data, the environment contract, training on a wall-clock budget, the ONNX export of the actor, the training telemetry for the RL training monitor extension (rl-viz, the task descriptor, snapshots), the simulation bundle and live checkpoints for the RL policy simulator extension (ei-rl-sim) and what its Pyodide runtime can't run, the sim-to-sim evaluation, the policy/ folder (checkpoint, configs, DEPLOY.md) and its download from Studio's Deployment tab (deploy-block-rl-policy), the Dockerfile, pinning, asset licenses, local tests and pushing. Use when asked to create, port, extend or debug an RL block for a new robot, task or trainer, to add the monitor or simulator outputs to an existing one, or to explain how a block's tasks, environments and simulation fit together.
 ---
 
 Help the user build an Edge Impulse custom learning block that trains a robot policy by reinforcement learning.
@@ -29,6 +29,43 @@ block emits the formats only through `ei_rl`, never with its own copy. A new rob
 none of that: it is the block's own Robot and Task on `ei_rl.sim` (see [The simulation bundle](#the-simulation-bundle)).
 
 Read those README sections before writing a task descriptor or a simulation.
+
+## Task, environment and simulation
+
+"Task" means two things in these blocks. Keep them apart, in the code and when explaining the block to a user:
+
+| Word | What it is | Where it lives | Runs in |
+|---|---|---|---|
+| **Scene** | The MJCF: the robot, the objects, the sensors | `<robot>_rl/*.xml` | Both (`scene.mjb` in the bundle) |
+| **Robot** (`ei_rl.sim.Robot`) | How an action drives the motors: scaling, the actuator model, motor randomization | `robot.py` | Both |
+| **Sim Task** (`ei_rl.sim.Task`) | The start states, what the robot observes, when an episode ends, and what the simulator shows (commands, settings, metrics, markers) | `env.py` | Both |
+| **Environment** (`gym.Env`, an mjlab env) | A Host stepping the Robot and the sim Task, plus the training-only parts: the rewards and their weights, `is_success`, the benchmark's fixed layouts, rendering | The robot package | Training only |
+| **Task ID**, what Studio calls a task | A registration: an environment class and its kwargs under an ID (`MiniAuto-Football-v0`) | The robot package, `tasks/*.py`, the code editor | Training only (it picks what to train) |
+| **Host** | The loop that steps a Robot and a sim Task: `ei_rl.sim.native.Host` on mujoco in training, the extension's own in the browser | `ei_rl.sim` | Both |
+| **Bundle** | The scene compiled, the visuals, `sim.json`, and the Robot's and the sim Task's Python | `custom_data/sim/` | The browser |
+
+So a task ID is an environment with settings, and an environment is a scene, a Robot and a sim Task, plus the
+rewards. Several task IDs can share an environment (variants: other weights, another episode length). Several
+environments can share a sim Task, when they differ only in their rewards. The simulator can't tell those
+apart: it plays the sim Task, not the task ID.
+
+**What runs where.** Training and the browser run the same simulation code. Everything else is training's.
+
+```text
+training (ei_train.py, mujoco)                   browser (the policy simulator: Pyodide + MuJoCo WASM)
+  environment  rewards, is_success, benchmark      -
+  Host         the step loop                       the extension's Host, the same loop
+  sim Task     reset, observe, done, ...      ==   the same file, from sim/python/
+  Robot        command, apply, randomize      ==   the same file
+  scene        MjModel                        ==   sim/scene.mjb.gz (without the visual-only geoms)
+  policy       torch                               model.onnx (onnxruntime-web)
+```
+
+The rule: whatever the **policy experiences** (its observation, its actions' effect, the physics, the episode's
+end) goes in the scene, the Robot or the sim Task. What only **grades** the policy (rewards, training's success
+flag, the benchmark) may stay in the environment. A user changing only the rewards changes nothing the browser
+runs. A user changing the observation changes the sim Task, so the simulator, the robot and `deploy_config.json`
+all see the change.
 
 ## Layers
 
@@ -227,6 +264,39 @@ in its code: no weight fields show for it.
 - With `SubprocVecEnv`, the class defined in that file must reach the workers: `cloudpickle.register_pickle_by_value(module)`
   after importing it (the module isn't importable in the workers).
 - Check the template in the Dockerfile: it must register a task that builds and resets.
+
+**Adding a task: the repo or the code editor.** Both are the same Python. They differ in who writes it and in
+what one file can change:
+
+| | A file of the block (`tasks/<name>.py`) | Studio's code editor |
+|---|---|---|
+| Who | Whoever can push the block | Any user of the project, with no push |
+| Can change | Everything: rewards, starts, a new environment, a new sim Task, a new scene (an MJCF next to the file) | What one Python file can change: rewards, starts, the env's kwargs, a subclass of the env (and of the sim Task) |
+| Can't change | - | The scene (no XML: it reuses one the image has), the dependencies (the image's), the observation and action if the policy must run on the robot |
+| In Studio | In the Task option, after a `studio.toml` entry, `reward_params.py` and a push | "Your own task (code editor)" |
+| Reward weights | Fields in Studio | In its code |
+| In the simulator | Its own sim Task (if `sim_bundle.write_bundle` is given the task) | What the block bundles: the base env's sim Task (miniAuto: `env.TASK`), or the user's class when the task is one (see below). Then the class must pass `python_files` |
+| Kept | In the repo | `policy/task.py`, next to the model |
+
+A code-editor task that works becomes a block task when someone copies `task.py` to `tasks/`, adds it to
+`studio.toml`, runs `reward_params.py` and pushes. The template's docstring says so, with the commands.
+
+**Task and environment: apart or together.** Two layouts work. The Studio side is the same for both (the Task
+option, `studio.toml`, the generated `parameters.json`, the code editor):
+
+- **Apart** (miniAuto, microduck, balacplus): the environment class holds its sim Task (`env.TASK`), and a task
+  ID is that env with kwargs. A variant subclasses the env and overrides the reward terms or the starts. The
+  bundle carries the env's sim Task, so variants that keep the observation all play the same in the browser.
+- **Together** (SO-101): each task is one class, a subclass of a shared base sim Task (`TableTask`). It holds
+  the training-only parts as plain numpy too (`reward_scales`, `reward_terms`, `success`, `layouts`), with a
+  `scene` next to it. One generic environment (`SO101Env(task)`) trains any of them, and `tasks.available()`
+  lists them. A new task is one class (and a scene, or an existing one). The browser plays the task's own class:
+  its observation, its end and its metrics. The training-only methods are bundled with it, but the browser never
+  calls them. They must still import only what Pyodide has. With no registry, `studio.load(code_file)` takes the
+  one task class the code editor's code defines with a new `id`, and ships it in the bundle as its own module.
+  Pass `python_files` the task's base classes from the block too (a subclass of `PushCube` needs
+  `tasks/push_cube.py`). `SubprocVecEnv` gets the class itself (by value, with cloudpickle), so in a spawned
+  worker it has no file: find its scene without `inspect.getfile`, falling back to the block's scenes.
 
 ## Training
 
@@ -549,10 +619,38 @@ def write_bundle(out_dir):
 5. **`bundle.write_bundle(out_dir, spec, mjb, vis_bin, visual, python)`** adds `python.files` and the
    `bundle_id`, and swaps `<out_dir>/sim/` in whole. It returns the sim directory.
 
+**What the browser can run (Pyodide).** The simulator runs the bundle's Python in Pyodide (CPython compiled to
+WebAssembly, in a web worker), with MuJoCo compiled to WebAssembly and the policy in onnxruntime-web. Its limits:
+
+- **Imports:** the standard library (without the modules in `bundle.NOT_IN_BROWSER`: `curses`, `tkinter`,
+  `resource`, ...), numpy, `ei_rl.sim` (without `native`) and the block's modules that obey the same rule. There
+  is no mujoco, scipy, gymnasium or torch. `python_files` checks this statically and lists every import that
+  breaks it. Pyodide is Python 3.14 and the blocks run 3.12, so write code both accept.
+- **Only `.py` files ship.** Package `__init__.py` files are empty, and a data file (a table, a `.npy`) isn't
+  in the bundle: put it in a module as a literal, or in the model (`key_qpos`, `numeric`, a sensor).
+- **The Sim, not mujoco:** numeric arrays, the read-only `contact`, `ray` and `forward`. There is no `opt`,
+  `stat`, strings or other `mj_*` functions (no `mj_jac`, no `mj_contactForce`). Reading `sim.data.contact`
+  copies it, so read it once per step into a local.
+- **Only the contract's hooks run.** Rewards, Gym wrappers, a per-physics-step hook outside `Robot.apply` (the
+  SO-101's `physics_step`) and anything in the environment don't exist in the browser. Something the policy
+  relies on there makes the browser run a different robot.
+- **Speed:** Python runs in every `apply`, decimation times per policy step. The SO-101 (10 substeps, a light
+  `apply`) plays at about 30 to 40 times real time, and Pyodide with numpy takes about 2 to 3 s to start. Keep
+  `apply` to a few numpy operations, and put the heavy work once per policy step (`command`, `observe`).
+- **One MuJoCo version per bundle:** the `.mjb` loads only in the version that compiled it (see below).
+- **No network or files at run time:** the CSP keeps requests to the extension, Studio and the remote meshes'
+  hosts. Everything the Python needs is in the bundle.
+- **Numerics:** WebAssembly MuJoCo and native MuJoCo agree to about 1e-11 until contacts start. After that, a
+  contact-rich task drifts apart within tens of steps. That is chaos, not a bug (see the parity check).
+
 **The parity check.** The training code is the bundle's code, so what's left to check is the code on the
 browser's MuJoCo. In the simulator's checkout, `test/reference.py <sim dir> ref.json` records a native rollout
 of the bundle (`ei_rl.sim.native.from_bundle`), and `npm run parity -- <sim dir> ref.json` replays it in the
-browser's engine; observations and qpos must match within 1e-9. Run `from_bundle` in a fresh process: it
+browser's engine. Observations and qpos must match within 1e-9 by default. A task with contacts from the start
+holds less. The SO-101's object starts touching the table and parts after about 25 steps, so give such a task
+`--steps` before its divergence and the tolerance it holds (1e-3 for 25 steps); the simulator's README lists
+each task's. The test's probe ray can graze an edge and flip from hit to miss on one seed: try other seeds
+before suspecting the bundle. Run `from_bundle` in a fresh process: it
 imports the bundle's modules by name, and a process that has already imported the block's gets those instead.
 In the Dockerfile, writing the bundle is the check that fails the build: `task_spec` resets and steps the
 task, and `python_files` refuses an import the browser lacks.
@@ -785,6 +883,11 @@ checkpoints, `model.onnx` and `sim/` byte for byte. Run the old code twice first
 - A hand-edited `parameters.json`: it is generated; edit the tasks or `studio.toml`, then run `reward_params.py`.
 - Task IDs passed to `SubprocVecEnv` workers, or a code editor class pickled by reference: the workers fail to
   build the env (see [Tasks](#tasks)).
+- A code-editor task that changes the observation in a block that bundles the base env's sim Task: training
+  learns one observation while the simulator plays another. Say in the template what a code-editor task may
+  change, and what the simulator plays.
+- Telling a user that "the task" plays in the simulator when only its rewards differ: the simulator plays the
+  sim Task, so two task IDs that share one look the same there (see [Task, environment and simulation](#task-environment-and-simulation)).
 
 ## Push
 
