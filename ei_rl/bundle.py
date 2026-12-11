@@ -284,11 +284,14 @@ def write_bundle(out_dir, spec, mjb, vis_bin, visual, python):
     return sim
 
 
-def write_policy(out_dir, onnx_path):
-    """<out_dir>/policy/model.onnx: the trained policy, next to sim/."""
+def write_policy(out_dir, onnx_path, *files):
+    """<out_dir>/policy/model.onnx: the trained policy, next to sim/, and the files the robot's runtime needs
+    with it (deploy_config.json), under their own names: deploy-block-rl-policy zips policy/ as it is."""
     d = Path(out_dir) / POLICY_DIR
     d.mkdir(parents=True, exist_ok=True)
     shutil.copy2(onnx_path, d / "model.onnx")
+    for f in files:
+        shutil.copy2(f, d / Path(f).name)
     return d / "model.onnx"
 
 
