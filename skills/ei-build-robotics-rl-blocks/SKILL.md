@@ -113,6 +113,23 @@ Start from the closest existing block and replace the robot and the task, rather
   - `CPU` or `GPU`: matches `indRequiresGpu`.
   - Nothing else: no task (the block trains several), no `sim-to-real` (every RL block is), no feature
     (self-play, the simulation bundle) and no version. Those go in the description.
+- **The block's description in Studio** (`info.description`): one paragraph, the same sentences in the same
+  order in every RL block, so blocks compare side by side:
+  1. **What:** "Trains <the robot, what it is> to <its tasks>, or a task of your own in the code editor." (the
+     last part only when the block has one).
+  2. **How:** "<PPO, or its variant> on parallel MuJoCo simulations on the CPU (Stable-Baselines3)" or "on
+     thousands of MuJoCo Warp simulations on a GPU (mjlab, rsl_rl)", "inside the block, with domain
+     randomization (<what is randomized>) for the real robot." Self-play, curricula, an actuator model go here.
+  3. "Needs no project data: all experience comes from the simulator."
+  4. **The model:** "Exports model.onnx: <n> values (<what they are>) in, <n> <what> in [-1, 1] out." One clause
+     per task when they differ; then anything else the robot side gets (`deploy_config.json`, Studio's Arduino
+     library).
+  5. **The metrics:** "Reports <the headline metric> on <the benchmark>, plus <the others>, as training metrics."
+  6. "Watch it train in the RL training monitor and run it in the RL policy simulator."
+  7. **The hardware:** "Runs on the CPU." or "Needs an NVIDIA GPU.", and for a robot with both blocks, the other
+     one by its Studio name ("SO-101 policies (mjlab PPO, GPU) trains the same tasks on a GPU.").
+
+  Keep it under about 1,200 characters: the parameters' help texts carry the details.
 - **The shared code:** `learning-block-rl-core` (this repo), Python package `ei_rl`, `ei-rl` to pip.
 - **A robot package:** `<robot>_rl` (e.g. `microduck_rl`), or the name its maker publishes it under.
 - **The deployment block:** `deploy-block-rl-policy`, one for every RL block.
@@ -120,10 +137,10 @@ Start from the closest existing block and replace the robot and the task, rather
 Every RL repo starts with `learning-block-rl-`, so the blocks and their shared code sort together. Older blocks
 named `custom_block_rl_*` take the new name when they move to `ei_rl`; ask the user before renaming a repo.
 
-`edge-impulse-blocks push` creates a block with the name in `parameters.json`, but doesn't rename a block that
-exists: after changing `info.name`, rename it in Studio too (the organization's **Custom blocks**, or
-`POST /api/organizations/{organizationId}/transfer-learning/{id}` with `{"name": ...}` and an organization API
-key).
+`edge-impulse-blocks push` creates a block with the name and description in `parameters.json`, but doesn't
+change them on a block that exists: after changing `info.name` or `info.description`, update the block in Studio
+too (the organization's **Custom blocks**, or `POST /api/organizations/{organizationId}/transfer-learning/{id}`
+with `{"name": ..., "description": ...}` and an organization API key).
 
 ## Choosing a backend
 
