@@ -1,6 +1,6 @@
 ---
 name: ei-build-robotics-rl-blocks
-description: Build an Edge Impulse custom learning block that trains a robot policy with reinforcement learning in simulation (MuJoCo, Gymnasium, Stable-Baselines3 or another trainer), using the shared ei_rl package. Covers the vocabulary (task ID, environment, sim Task, Robot, bundle) and what runs in training versus the browser, the block layout, adding a task in the repo or in Studio's code editor, the Studio contract for a block without training data, the environment contract, training on a wall-clock budget, the ONNX export of the actor, the training telemetry for the RL training monitor extension (rl-viz, the task descriptor, snapshots), the simulation bundle and live checkpoints for the RL policy simulator extension (ei-rl-sim) and what its Pyodide runtime can't run, the sim-to-sim evaluation, the policy/ folder (checkpoint, configs, DEPLOY.md) and its download from Studio's Deployment tab (deploy-block-rl-policy), the Dockerfile, pinning, asset licenses, local tests and pushing. Use when asked to create, port, extend or debug an RL block for a new robot, task or trainer, to add the monitor or simulator outputs to an existing one, or to explain how a block's tasks, environments and simulation fit together.
+description: Build an Edge Impulse custom learning block that trains a robot policy with reinforcement learning in simulation (MuJoCo, Gymnasium and Stable-Baselines3 on the CPU, or mjlab and rsl_rl on the GPU), using the shared ei_rl package. Covers choosing the backend and naming the block in Studio, the vocabulary (task ID, environment, sim Task, Robot, bundle) and what runs in training versus the browser, the block layout, adding a task in the repo or in Studio's code editor, the Studio contract for a block without training data, the environment contract, training on a wall-clock budget, the ONNX export of the actor, the training telemetry for the RL training monitor extension (rl-viz, the task descriptor, snapshots), the simulation bundle and live checkpoints for the RL policy simulator extension (ei-rl-sim) and what its Pyodide runtime can't run, the sim-to-sim evaluation, the policy/ folder (checkpoint, configs, DEPLOY.md) and its download from Studio's Deployment tab (deploy-block-rl-policy), the Dockerfile, pinning, asset licenses, local tests and pushing. Use when asked to create, port, extend or debug an RL block for a new robot, task or trainer, to add the monitor or simulator outputs to an existing one, or to explain how a block's tasks, environments and simulation fit together.
 ---
 
 Help the user build an Edge Impulse custom learning block that trains a robot policy by reinforcement learning.
@@ -97,14 +97,62 @@ Start from the closest existing block and replace the robot and the task, rather
 ## Naming
 
 - **The block** (its repo and folder): `learning-block-rl-<robot>`, the robot's name in lowercase, one word,
-  e.g. `learning-block-rl-microduck`. Not the task or the trainer: one block trains all its robot's tasks, and
-  a new task is a task in that block, not a new block.
+  e.g. `learning-block-rl-microduck`. Not the task: one block trains all its robot's tasks, and a new task is a
+  task in that block, not a new block.
+- **A robot on both backends** (see [Choosing a backend](#choosing-a-backend)): still one repo,
+  `learning-block-rl-<robot>`, with one folder per block, `learning-block-rl-<robot>-<backend>` (`-sb3`,
+  `-mjlab`), and the code both use in `<robot>/` (the robot, the tasks, `studio.toml`, `reward_params.py`); each
+  block folder links it (`<robot> -> ../<robot>`, which `edge-impulse-blocks push` follows) and has its own
+  `Dockerfile`, `parameters.json`, `ei_train.py` and `.ei-block-config`. Example: `learning-block-rl-so101`.
+- **The block's name in Studio** (`info.name` in `parameters.json`): `<Robot> policies (<backend> PPO, <CPU|GPU>)`,
+  e.g. `SO-101 policies (SB3 PPO, CPU)`, `Microduck policies (mjlab PPO, GPU)`.
+  - `<Robot>`: the robot as its maker writes it (`Unitree Go2`, `SO-101`, `miniAuto`, `BalaC Plus`).
+  - `policies`: what the block makes, next to Studio's classifiers and regressors.
+  - `<backend>`: the training stack users know it by, `SB3` (Stable-Baselines3) or `mjlab` (mjlab and
+    rsl_rl). Not `MuJoCo`: both simulate in MuJoCo. Another algorithm replaces `PPO` (`SB3 SAC, CPU`).
+  - `CPU` or `GPU`: matches `indRequiresGpu`.
+  - Nothing else: no task (the block trains several), no `sim-to-real` (every RL block is), no feature
+    (self-play, the simulation bundle) and no version. Those go in the description.
 - **The shared code:** `learning-block-rl-core` (this repo), Python package `ei_rl`, `ei-rl` to pip.
 - **A robot package:** `<robot>_rl` (e.g. `microduck_rl`), or the name its maker publishes it under.
 - **The deployment block:** `deploy-block-rl-policy`, one for every RL block.
 
 Every RL repo starts with `learning-block-rl-`, so the blocks and their shared code sort together. Older blocks
 named `custom_block_rl_*` take the new name when they move to `ei_rl`; ask the user before renaming a repo.
+
+`edge-impulse-blocks push` creates a block with the name in `parameters.json`, but doesn't rename a block that
+exists: after changing `info.name`, rename it in Studio too (the organization's **Custom blocks**, or
+`POST /api/organizations/{organizationId}/transfer-learning/{id}` with `{"name": ...}` and an organization API
+key).
+
+## Choosing a backend
+
+Pick the backend first: it sets how the tasks are written, not only where they train.
+
+| | SB3 (CPU) | mjlab (GPU) |
+|---|---|---|
+| Trains with | Stable-Baselines3 PPO, 8 to 16 MuJoCo envs in subprocesses | rsl_rl PPO, thousands of MuJoCo Warp worlds on one NVIDIA GPU |
+| A task is | A Gymnasium env, numpy, one world: the Task on `ei_rl.sim`, stepped by a `Host` | Two classes: mjlab's batched torch env (the training) and the same task on `ei_rl.sim` in numpy (the evaluation, the simulator, the robot side) |
+| The simulator runs | The code that trained | A second copy, so the block checks it against training (a parity script, run in the Dockerfile) |
+| The code editor | A task module, one class | One file with both classes, the GPU imports in `try: ... except ModuleNotFoundError:` (see [The simulation bundle](#the-simulation-bundle)) |
+| Studio | `indRequiresGpu: false`, CPU torch wheels | `indRequiresGpu: true`, PyPI torch (bundles CUDA), mjlab, warp-lang and rsl_rl pinned as in its `uv.lock` |
+| `ei_rl` extras | `ei-rl[mujoco,sb3]` | `ei-rl[mujoco,mjlab]` |
+| MuJoCo | The version the block pins (3.15, 4.0) | The version mjlab pins (3.10 with mjlab 1.3): the bundle's must be one the simulator ships |
+| Locally | Trains on a laptop | Runs on the CPU (`device="cpu"`) for checks and parity, trains only on a GPU |
+| Fits | A few million steps in a job: balancing, pushing, line following, a small mecanum robot | 100M+ steps: legged walking, humanoids, contact-rich grasping; or a robot whose maker publishes mjlab tasks |
+| Blocks | `miniauto`, `balacplus`, `unitree-go2`, `so101-sb3` | `microduck`, `unitree-g1`, `so101-mjlab` |
+
+- **Default to SB3.** A task is written once, the simulator runs the very code that trained, and the block
+  trains and debugs on a laptop.
+- **Choose mjlab** when the task needs more steps than a CPU job's time limit gives, or when the robot's maker
+  already trains it on mjlab (then the block installs their package, pinned, and adds the `ei_rl.sim` copy).
+- **Both**, for one robot: start with SB3, then add the mjlab block in the same repo (see Naming). The numpy
+  task stays the reference: the mjlab block's batched task must match it term by term, on the same state.
+- **What mjlab costs:** every task is written twice (numpy and batched torch), and the two drift apart unless the
+  parity check runs at every build. The gap between them (mjlab's `implicitfast` integrator, an observation one
+  substep newer, contacts read from sensors instead of looping over `data.contact`) shows in the simulator and
+  the evaluation, not in training's own numbers. Batched code has no per-world `if`: use masks and
+  `torch.where`. GPU jobs cost more and may wait for a GPU.
 
 ## The Studio contract for RL
 
@@ -905,9 +953,11 @@ organization once and pick it there (see Deployment).
 ## Instructions
 
 1. Ask what the robot is (its model, actuators, sensors), the task and how success and failure are defined, the
-   trainer (default: Gymnasium + Stable-Baselines3 PPO on CPU), and whether a real robot will run the policy.
-   Look for an existing block with a similar robot or task to start from. Name the new block
-   `learning-block-rl-<robot>` (see Naming); for a new task on a robot that has a block, add it to that block.
+   backend (default: SB3 on the CPU; mjlab on the GPU when the task needs it, see
+   [Choosing a backend](#choosing-a-backend)), and whether a real robot will run the policy. Look for an existing
+   block with a similar robot, task and backend to start from. Name the new block `learning-block-rl-<robot>`,
+   and in Studio `<Robot> policies (<backend> PPO, <CPU|GPU>)` (see Naming); for a new task on a robot that has
+   a block, add it to that block.
 2. Build the robot package first, with no Edge Impulse code: the environment, its tasks registered, `train` and
    `play` (`python -m <robot>_rl.train <task ID>`, a short run that learns something). Then the block around it:
    `studio.toml`, `tasks/_template.py`, `reward_params.py` (generate `parameters.json`), and `ei_train.py`.
